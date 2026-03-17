@@ -1,0 +1,105 @@
+--create the database--
+CREATE DATABASE realtime_dw;
+--use the created database--
+USE DATABASE realtime_dw;
+
+--create the schema--
+CREATE SCHEMA raw;
+-use the created schema--
+USE SCHEMA raw;
+
+--create the warehouse--
+CREATE WAREHOUSE realtime_dw
+WITH 
+    WAREHOUSE_SIZE = 'XSMALL'
+    AUTO_SUSPEND = 60
+    AUTO_RESUME = TRUE;
+--use the warehouse created--
+USE WAREHOUSE realtime_dw;
+
+--create the table--
+CREATE TABLE temperature_data (
+    timestamp TIMESTAMP,
+    sensor_id INT,
+    temperature FLOAT
+);
+
+--create the file format--
+CREATE FILE FORMAT json_format
+TYPE = 'JSON';
+
+--create the stages--
+CREATE STAGE real_time_stage
+FILE_FORMAT = json_format;
+
+--select the working database and schema--
+SELECT CURRENT_DATABASE(), CURRENT_SCHEMA();
+
+--store data into temperature data--
+COPY INTO temperature_data
+FROM (
+    SELECT 
+        $1:timestamp::TIMESTAMP,
+        $1:sensor_id::INT,
+        $1:temperature::FLOAT
+    FROM @real_time_stage
+)
+
+--load the file if already loaded and skip duplicates--
+FORCE = TRUE;
+SELECT * FROM temperature_data;
+
+--create the snow pipe --
+CREATE PIPE snow_pipe_real_time
+AUTO_INGEST = TRUE
+AS
+COPY INTO temperature_data
+FROM (
+    SELECT 
+        $1:timestamp::TIMESTAMP,
+        $1:sensor_id::INT,
+        $1:temperature::FLOAT
+    FROM @real_time_stage
+);
+
+--show the created pipe--
+SHOW PIPES;
+
+--provide the status of pipe--
+SELECT SYSTEM$PIPE_STATUS('snow_pipe_real_time');
+
+CREATE TABLE clean_temperature AS
+SELECT
+    timestamp,
+    sensor_id,
+    temperature,
+    CURRENT_TIMESTAMP() AS load_time
+FROM temperature_data;
+
+CREATE TABLE temperature_summary AS
+SELECT
+    sensor_id,
+    AVG(temperature) AS avg_temp,
+    MAX(temperature) AS max_temp,
+    MIN(temperature) AS min_temp
+FROM clean_temperature
+GROUP BY sensor_id;
+
+--create the role--
+CREATE ROLE analyst_role;
+
+--give permission to access databases,schema and tables--
+GRANT USAGE ON DATABASE realtime_dw TO ROLE analyst_role;
+
+GRANT USAGE ON SCHEMA raw TO ROLE analyst_role;
+
+GRANT SELECT ON TABLE temperature_data TO ROLE analyst_role;
+
+--display the table result--
+SELECT *
+FROM TABLE(INFORMATION_SCHEMA.QUERY_HISTORY())
+ORDER BY START_TIME DESC;
+
+SELECT *
+FROM temperature_data
+ORDER BY timestamp DESC;
